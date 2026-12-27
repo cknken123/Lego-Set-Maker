@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>LEGO 1x1 Tile Mosaic Maker</title>
+<style>
+  body {
+    font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+    background-color: #f4f4f9;
+    color: #333;
+    text-align: center;
+    padding: 20px;
+  }
+  .container {
+    max-width: 900px;
+    margin: auto;
+    background: white;
+    padding: 25px;
+    border-radius: 12px;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.1);
+  }
+  .controls {
+    margin: 20px 0;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 15px;
+    align-items: center;
+  }
+  button, input[type="file"]::file-selector-button {
+    background-color: #d01012;
+    color: white;
+    border: none;
+    padding: 10px 18px;
+    border-radius: 6px;
+    cursor: pointer;
+    font-weight: bold;
+  }
+  button:hover, input[type="file"]::file-selector-button:hover {
+    background-color: #a80c0e;
+  }
+  canvas {
+    border: 4px solid #333;
+    margin-top: 20px;
+    max-width: 100%;
+    height: auto;
+    background-color: #222;
+  }
+  #stats {
+    margin-top: 15px;
+    font-size: 14px;
+    color: #555;
+  }
+  #bom {
+    margin-top: 20px;
+    text-align: left;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    justify-content: center;
+  }
+  .color-chip {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 10px;
+    background: #eee;
+    border-radius: 20px;
+    font-size: 13px;
+  }
+  .dot {
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    border: 1px solid rgba(0,0,0,0.2);
+  }
+</style>
+</head>
+<body>
+
+<div class="container">
+  <h1>LEGO 1x1 Tile Mosaic Maker</h1>
+  <p>Upload any photo to convert it into a buildable 1x1 tile mosaic using standard brick colors.</p>
+
+  <div class="controls">
+    <input type="file" id="upload" accept="image/*">
+    <label>
+      Width (studs):
+      <input type="range" id="gridSize" min="16" max="80" value="48">
+      <span id="sizeVal">48</span>
+    </label>
+    <label>
+      <input type="checkbox" id="roundTiles" checked> Round 1x1 Tiles
+    </label>
+    <button id="downloadBtn" style="display:none;">Download Mosaic</button>
+  </div>
+
+  <canvas id="canvas"></canvas>
+  <div id="stats"></div>
+  <div id="bom"></div>
+</div>
+
+<script>
+const LEGO_COLORS = [
+  { name: "White", r: 244, g: 244, b: 244 },
+  { name: "Black", r: 21, g: 21, b: 21 },
+  { name: "Light Bluish Gray", r: 160, g: 165, b: 169 },
+  { name: "Dark Bluish Gray", r: 108, g: 110, b: 104 },
+  { name: "Red", r: 201, g: 26, b: 9 },
+  { name: "Dark Red", r: 114, g: 14, b: 15 },
+  { name: "Blue", r: 0, g: 85, b: 191 },
+  { name: "Dark Blue", r: 10, g: 52, b: 99 },
+  { name: "Bright Light Blue", r: 159, g: 195, b: 233 },
+  { name: "Yellow", r: 242, g: 205, b: 55 },
+  { name: "Bright Light Yellow", r: 255, g: 240, b: 58 },
+  { name: "Green", r: 35, g: 120, b: 65 },
+  { name: "Dark Green", r: 24, g: 70, b: 50 },
+  { name: "Lime", r: 187, g: 233, b: 11 },
+  { name: "Orange", r: 254, g: 138, b: 24 },
+  { name: "Dark Orange", r: 169, g: 85, b: 0 },
+  { name: "Brown", r: 88, g: 57, b: 39 },
+  { name: "Reddish Brown", r: 124, g: 92, b: 70 },
+  { name: "Tan", r: 228, g: 205, b: 158 },
+  { name: "Dark Tan", r: 149, g: 138, b: 115 },
+  { name: "Pink", r: 252, g: 151, b: 172 },
+  { name: "Magenta", r: 146, g: 57, b: 120 },
+  { name: "Purple", r: 129, g: 0, b: 123 },
+  { name: "Light Nougat", r: 246, g: 215, b: 179 }
+];
+
+let currentImage = null;
+
+const upload = document.getElementById('upload');
+const gridSize = document.getElementById('gridSize');
+const sizeVal = document.getElementById('sizeVal');
+const roundTiles = document.getElementById('roundTiles');
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d');
+const stats = document.getElementById('stats');
+const bom = document.getElementById('bom');
+const downloadBtn = document.getElementById('downloadBtn');
+
+function closestLegoColor(r, g, b) {
+  let best = LEGO_COLORS[0];
+  let minDist = Infinity;
+  for (const c of LEGO_COLORS) {
+    const dr = r - c.r;
+    const dg = g - c.g;
+    const db = b - c.b;
+    const dist = 0.299 * dr * dr + 0.587 * dg * dg + 0.114 * db * db;
+    if (dist < minDist) {
+      minDist = dist;
+      best = c;
+    }
+  }
+  return best;
+}
+
+function renderMosaic() {
+  if (!currentImage) return;
+
+  const cols = parseInt(gridSize.value, 10);
+  const aspect = currentImage.height / currentImage.width;
+  const rows = Math.max(1, Math.round(cols * aspect));
+  const tileSize = 16;
+
+  const off = document.createElement('canvas');
+  off.width = cols;
+  off.height = rows;
+  const offCtx = off.getContext('2d');
+  offCtx.drawImage(currentImage, 0, 0, cols, rows);
+  const imgData = offCtx.getImageData(0, 0, cols, rows).data;
+
+  canvas.width = cols * tileSize;
+  canvas.height = rows * tileSize;
+  ctx.fillStyle = '#1a1a1a';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+  const counts = {};
+  const isRound = roundTiles.checked;
+
+  for (let y = 0; y < rows; y++) {
+    for (let x = 0; x < cols; x++) {
+      const idx = (y * cols + x) * 4;
+      const r = imgData[idx];
+      const g = imgData[idx + 1];
+      const b = imgData[idx + 2];
+
+      const brick = closestLegoColor(r, g, b);
+      counts[brick.name] = counts[brick.name] || { count: 0, color: brick };
+      counts[brick.name].count++;
+
+      const px = x * tileSize;
+      const py = y * tileSize;
+      ctx.fillStyle = `rgb(${brick.r},${brick.g},${brick.b})`;
+
+      if (isRound) {
+        ctx.beginPath();
+        ctx.arc(px + tileSize / 2, py + tileSize / 2, tileSize / 2 - 1, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      } else {
+        ctx.fillRect(px + 1, py + 1, tileSize - 2, tileSize - 2);
+        ctx.strokeStyle = 'rgba(0,0,0,0.2)';
+        ctx.strokeRect(px + 1, py + 1, tileSize - 2, tileSize - 2);
+      }
+    }
+  }
+
+  stats.innerHTML = `<strong>Grid Size:</strong> ${cols} x ${rows} | <strong>Total 1x1 Tiles Needed:</strong> ${cols * rows}`;
+
+  bom.innerHTML = '';
+  Object.entries(counts)
+    .sort((a, b) => b[1].count - a[1].count)
+    .forEach(([name, info]) => {
+      const chip = document.createElement('div');
+      chip.className = 'color-chip';
+      chip.innerHTML = `<span class="dot" style="background:rgb(${info.color.r},${info.color.g},${info.color.b})"></span> ${name}: <strong>${info.count}</strong>`;
+      bom.appendChild(chip);
+    });
+
+  downloadBtn.style.display = 'inline-block';
+}
+
+upload.addEventListener('change', (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = (event) => {
+    const img = new Image();
+    img.onload = () => {
+      currentImage = img;
+      renderMosaic();
+    };
+    img.src = event.target.result;
+  };
+  reader.readAsDataURL(file);
+});
+
+gridSize.addEventListener('input', () => {
+  sizeVal.textContent = gridSize.value;
+  renderMosaic();
+});
+
+roundTiles.addEventListener('change', renderMosaic);
+
+downloadBtn.addEventListener('click', () => {
+  const link = document.createElement('a');
+  link.download = 'lego-1x1-mosaic.png';
+  link.href = canvas.toDataURL();
+  link.click();
+});
+</script>
+</body>
+</html>
